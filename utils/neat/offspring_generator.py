@@ -11,17 +11,17 @@ class OffspringGenerator:
     """ A class that covers the mating behaviour of individuals. """
 
     _MUTATION_CHANCE = {
-        'add_link': 0.1,
-        'remove_link': 0.1,
-        'add_neuron': 0.1,
-        'remove_neuron': 0.1,
+        'add_link': 0.3,            # maybe lower if population is less than 1000
+        'remove_link': 0.01,        # or lower, maybe even 0
+        'add_neuron': 0.03,
+        'remove_neuron': 0.001,     # or lower, maybe even 0
 
-        'nudge_weight': 0.1,
-        'change_weight': 0.1,
-        'nudge_bias': 0.1,
-        'change_bias': 0.1,
+        'nudge_weight': 0.3,
+        'change_weight': 0.05,      # snake has 0.1
+        'nudge_bias': 0.3,          # snake has 0.8
+        'change_bias': 0.05,
         'change_activation': 0.1,
-        'toggle_enabled': 0.1
+        'toggle_enabled': 0.01      # maybe 0.02
     }
 
     _HIDDEN_ID_MAP_X : dict[tuple[int, int], int] = {}
@@ -40,8 +40,7 @@ class OffspringGenerator:
         OffspringGenerator._save_id_dict()
 
 
-    @staticmethod
-    def cross_parents(parent1: Genome, parent2: Genome, merge_type: str = 'per_gene') -> Genome:
+    def cross_parents(self, parent1: Genome, parent2: Genome, merge_type: str = 'per_gene') -> Genome:
         """
         Combine the genes of two parents to generate an offspring.
 
@@ -166,7 +165,7 @@ class OffspringGenerator:
         if (start, end) in offspring.lid_dict:
             return offspring
 
-        if cls._link_causes_cycle(start, end, list(offspring.lid_dict), offspring.output_id):
+        if cls._link_causes_cycle(start, end, list(offspring.lid_dict)):
             return offspring
 
         offspring.add_link(start, end)
@@ -175,30 +174,22 @@ class OffspringGenerator:
 
 
     @classmethod
-    def _link_causes_cycle(cls, start: int, end: int, links: list[tuple[int, int]], output_id: int):
+    def _link_causes_cycle(cls, start: int, end: int, links: list[tuple[int, int]]):
         """ Does this new link make a cycle in the network? """
 
         lookup = {}
         for l_start, l_end in links:
-            if l_start not in lookup:
-                lookup[l_start] = []
-            lookup[l_start].append(l_end)
+            lookup.setdefault(l_start, []).append(l_end)
 
-        queue = [i for i in lookup[end]]
-        idx = 0
-        while idx < len(queue):
-            n = queue[idx]
-            if n == output_id:
-                idx += 1
-                continue
-
-            tail = lookup[n]
-            if start in tail:
+        seen, stack = {end}, [end]
+        while stack:
+            n = stack.pop()
+            if n == start:
                 return True
-
-            queue.extend(tail)
-            idx += 1
-
+            for m in lookup.get(n, ()):
+                if m not in seen:
+                    seen.add(m)
+                    stack.append(m)
         return False
 
 
@@ -206,7 +197,7 @@ class OffspringGenerator:
     def _remove_link_mutation(cls, offspring: Genome) -> Genome:
         """ Mutate the offspring by removing a link gene. """
 
-        if random.random() >= cls._MUTATION_CHANCE['remove_link'] or len(offspring.link_genes) == 0:
+        if random.random() >= cls._MUTATION_CHANCE['remove_link'] or len(offspring.link_genes) == 1:
             return offspring
 
         links = list(offspring.lid_dict)
@@ -227,11 +218,13 @@ class OffspringGenerator:
         link_id = random.choice(link_ids)
 
         old_link = offspring.lid_dict[link_id]
-        old_link.is_active = False
 
         hidden_map = cls._HIDDEN_ID_MAP_X if offspring.genome_type == "X" else cls._HIDDEN_ID_MAP_D
 
         if link_id in hidden_map:
+            if hidden_map[link_id] in offspring.nid_dict:   # This mutation already occurred in this individual
+                return offspring
+
             neuron = NeuronGene(hidden_map[link_id])
         else:
             if offspring.genome_type == "X":
@@ -243,6 +236,8 @@ class OffspringGenerator:
 
             hidden_map[link_id] = num
             neuron = NeuronGene(num)
+
+        old_link.is_active = False
 
         old_start, old_end = link_id
         link1 = LinkGene(old_start, neuron.neuron_id, weight = 1.0)

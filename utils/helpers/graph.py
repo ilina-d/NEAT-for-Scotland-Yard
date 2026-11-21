@@ -429,8 +429,8 @@ class Graph:
         elif ticket == 'black':
             num_black -= 1
 
-        features[12] = num_double
-        features[13] = num_black
+        features[12] = num_double / 2
+        features[13] = num_black / 5
 
         # 14: Number of detectives that can reach this node within one move. (0 to 5 normalized)
         # 15: Number of detectives that can reach this node within two moves. (0 to 5 normalized)
@@ -441,15 +441,15 @@ class Graph:
         dets_three = 0
 
         for d in ('r', 'g', 'b', 'o', 'p'):
-            if state.positions[d] in three_hop:
+            if state.positions[d] in one_hop:
+                dets_one += 1
                 dets_three += 1
                 dets_two += 1
-                dets_one += 1
             elif state.positions[d] in two_hop:
                 dets_two += 1
-                dets_one += 1
-            elif state.positions[d] in one_hop:
-                dets_one += 1
+                dets_three += 1
+            elif state.positions[d] in three_hop:
+                dets_three += 1
 
         features[14] = dets_one / 5
         features[15] = dets_two / 5
@@ -578,7 +578,7 @@ class Graph:
 
         # 13: How ambiguous is Mr. X? / At how many locations can he be? (0 to max=199 normalized)
 
-        features[13] = len(self.potential_x_pos) - 1 / 198
+        features[13] = (len(self.potential_x_pos) - 1) / 198
 
         # 14: Round number. (1 to 24 normalized)
         # 15: Number of rounds until Mr. X's next reveal. (0 to 5 normalized)

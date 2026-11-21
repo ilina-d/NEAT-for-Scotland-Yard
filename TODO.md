@@ -1,19 +1,19 @@
 # TODO
-- Update visuals so that wait_after_move input is handled better when user is playing.
+...
 
 ---
 
 # Notes & Ideas
-
+...
 
 ---
 
 # Latest Changes
-Implemented crossover and FitnessEvaluator.
-- Implemented `FitnessEvaluator` to score individuals based on their win rate.
-- Added helper functions for mutations in `LinkGene`, `NeuronGene` and `Genome`.
-- Added fitness to the stored json data for the Genomes.
-- Implemented `OffspringGenerator` that handles mating individuals and offspring mutation.
-- Small changes in simulator to store win rates and added a toggle for printing.
-- Using double is no longer legal if X has less than 2 steps remaining.
+Bug fixes and updated initial mutation rates.
+- Fixed input features 12-16 for Mr. X and feature 13 for Detectives.
+- Genome no longer allows removing a neuron that would leave no links in the Genome.
+- `_link_causes_cycle()` handles neurons with no links coming out of it now.
+- The remove link mutation will not occur if there is only one link left in the Genome.
+- If a neuron is added to a genome via split, that same split can no longer occur in the given Genome.
+- Deactivation of a split link used to occur even when the mutation is not successful, this is now handled.
 - Updated TODO.

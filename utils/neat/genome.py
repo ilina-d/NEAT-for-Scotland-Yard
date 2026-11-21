@@ -82,6 +82,16 @@ class Genome:
         """ Remove the given neuron from the Genome, and all the links that are connected to it. """
 
         n_id = neuron.neuron_id
+
+        flag = True
+        for link in self.lid_dict:
+            if n_id not in link:
+                flag = False
+                break
+
+        if flag:
+            return                          # Removing this neuron would leave no links in the Genome
+
         self.neuron_genes.remove(neuron)
         self.nid_dict.pop(n_id)
 
