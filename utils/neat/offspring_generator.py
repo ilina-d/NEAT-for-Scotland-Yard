@@ -1,7 +1,6 @@
 from .link_gene import LinkGene
 from .neuron_gene import NeuronGene
 from .genome import Genome
-from .fitness_evaluator import FitnessEvaluator
 import random
 import json
 import os
@@ -24,20 +23,23 @@ class OffspringGenerator:
         'toggle_enabled': 0.01      # maybe 0.02
     }
 
-    _HIDDEN_ID_MAP_X : dict[tuple[int, int], int] = {}
-    _HIDDEN_ID_MAP_D : dict[tuple[int, int], int] = {}
-    _last_hidden_id_x : int = 0
-    _last_hidden_id_d : int = 0
-    _output_id_x = 21
-    _output_id_d = 17
+    _OUTPUT_IDS = {"X": 21, "D": 17}
 
-    def __init__(self) -> None:
-        """ Set up the OffspringGenerator. """
-        OffspringGenerator._load_id_dict()
+    def __init__(self, population_name: str, genome_type: str) -> None:
+        """
+        Set up the OffspringGenerator.
 
-    def __del__(self) -> None:
-        """ Save the id dictionary before discarding the Generator. """
-        OffspringGenerator._save_id_dict()
+        Arguments:
+            population_name: The name of the population this Generator will work for.
+            genome_type: The type of Genomes this generator will cross ('X' or 'D').
+        """
+
+        self.population_name = population_name
+        self.hidden_id_map = {}
+        self.last_hidden_id = 0
+        self.output_id = OffspringGenerator._OUTPUT_IDS[genome_type]
+
+        self._load_id_dict()
 
 
     def cross_parents(self, parent1: Genome, parent2: Genome, merge_type: str = 'per_gene') -> Genome:
@@ -54,25 +56,19 @@ class OffspringGenerator:
             merge_type: When merging parents, what variant of inheritance to use.
         """
 
-        if parent1.fitness is None:
-            FitnessEvaluator.evaluate(parent1)
-        if parent2.fitness is None:
-            FitnessEvaluator.evaluate(parent2)
-
         dominant_parent = parent1
         recessive_parent = parent2
 
         if recessive_parent.fitness > dominant_parent.fitness:
             dominant_parent, recessive_parent = recessive_parent, dominant_parent
 
-        offspring = OffspringGenerator._mix_genes(dominant_parent, recessive_parent, merge_type)
-        mutated_offspring = OffspringGenerator._mutate_offspring(offspring)
+        offspring = self._mix_genes(dominant_parent, recessive_parent, merge_type)
+        mutated_offspring = self._mutate_offspring(offspring)
 
         return mutated_offspring
 
 
-    @classmethod
-    def _mix_genes(cls, dominant_parent: Genome, recessive_parent: Genome, merge_type: str) -> Genome:
+    def _mix_genes(self, dominant_parent: Genome, recessive_parent: Genome, merge_type: str) -> Genome:
         """ Take genes from both parents and create the offspring Genome. """
 
         dn_dict = dominant_parent.nid_dict
@@ -124,33 +120,31 @@ class OffspringGenerator:
         return Genome(dominant_parent.genome_type, child_neurons, child_links)
 
 
-    @classmethod
-    def _mutate_offspring(cls, offspring: Genome) -> Genome:
+    def _mutate_offspring(self, offspring: Genome) -> Genome:
         """ Apply mutations with a set chance to the offspring Genome. """
 
         # Structural mutations:
-        cls._add_link_mutation(offspring)
-        cls._remove_link_mutation(offspring)
-        cls._add_neuron_mutation(offspring)
-        cls._remove_neuron_mutation(offspring)
+        self._add_link_mutation(offspring)
+        self._remove_link_mutation(offspring)
+        self._add_neuron_mutation(offspring)
+        self._remove_neuron_mutation(offspring)
 
         # Non-structural mutations:
         for neuron in offspring.neuron_genes:
-            neuron.mutate_bias_value(cls._MUTATION_CHANCE['nudge_bias'], cls._MUTATION_CHANCE['change_bias'])
-            neuron.mutate_activation(cls._MUTATION_CHANCE['change_activation'])
+            neuron.mutate_bias_value(self._MUTATION_CHANCE['nudge_bias'], self._MUTATION_CHANCE['change_bias'])
+            neuron.mutate_activation(self._MUTATION_CHANCE['change_activation'])
 
         for link in offspring.link_genes:
-            link.mutate_weight_value(cls._MUTATION_CHANCE['nudge_weight'], cls._MUTATION_CHANCE['change_weight'])
-            link.mutate_active_flag(cls._MUTATION_CHANCE['toggle_enabled'])
+            link.mutate_weight_value(self._MUTATION_CHANCE['nudge_weight'], self._MUTATION_CHANCE['change_weight'])
+            link.mutate_active_flag(self._MUTATION_CHANCE['toggle_enabled'])
 
         return offspring
 
 
-    @classmethod
-    def _add_link_mutation(cls, offspring: Genome) -> Genome:
+    def _add_link_mutation(self, offspring: Genome) -> Genome:
         """ Mutate the offspring by adding a link gene that does not create a cycle. """
 
-        if random.random() >= cls._MUTATION_CHANCE['add_link']:
+        if random.random() >= self._MUTATION_CHANCE['add_link']:
             return offspring
 
         start_pool = list(offspring.nid_dict)
@@ -165,7 +159,7 @@ class OffspringGenerator:
         if (start, end) in offspring.lid_dict:
             return offspring
 
-        if cls._link_causes_cycle(start, end, list(offspring.lid_dict)):
+        if self._link_causes_cycle(start, end, list(offspring.lid_dict)):
             return offspring
 
         offspring.add_link(start, end)
@@ -173,8 +167,7 @@ class OffspringGenerator:
         return offspring
 
 
-    @classmethod
-    def _link_causes_cycle(cls, start: int, end: int, links: list[tuple[int, int]]):
+    def _link_causes_cycle(self, start: int, end: int, links: list[tuple[int, int]]):
         """ Does this new link make a cycle in the network? """
 
         lookup = {}
@@ -193,11 +186,10 @@ class OffspringGenerator:
         return False
 
 
-    @classmethod
-    def _remove_link_mutation(cls, offspring: Genome) -> Genome:
+    def _remove_link_mutation(self, offspring: Genome) -> Genome:
         """ Mutate the offspring by removing a link gene. """
 
-        if random.random() >= cls._MUTATION_CHANCE['remove_link'] or len(offspring.link_genes) == 1:
+        if random.random() >= self._MUTATION_CHANCE['remove_link'] or len(offspring.link_genes) == 1:
             return offspring
 
         links = list(offspring.lid_dict)
@@ -207,11 +199,10 @@ class OffspringGenerator:
         return offspring
 
 
-    @classmethod
-    def _add_neuron_mutation(cls, offspring: Genome) -> Genome:
+    def _add_neuron_mutation(self, offspring: Genome) -> Genome:
         """ Mutate the offspring by splitting a link, and adding a new neuron gene. """
 
-        if random.random() >= cls._MUTATION_CHANCE['add_neuron']:
+        if random.random() >= self._MUTATION_CHANCE['add_neuron']:
             return offspring
 
         link_ids = list(offspring.lid_dict)
@@ -219,22 +210,16 @@ class OffspringGenerator:
 
         old_link = offspring.lid_dict[link_id]
 
-        hidden_map = cls._HIDDEN_ID_MAP_X if offspring.genome_type == "X" else cls._HIDDEN_ID_MAP_D
-
-        if link_id in hidden_map:
-            if hidden_map[link_id] in offspring.nid_dict:   # This mutation already occurred in this individual
+        if link_id in self.hidden_id_map:
+            if self.hidden_id_map[link_id] in offspring.nid_dict:   # This mutation already occurred in this individual
                 return offspring
 
-            neuron = NeuronGene(hidden_map[link_id])
+            neuron = NeuronGene(self.hidden_id_map[link_id])
         else:
-            if offspring.genome_type == "X":
-                cls._last_hidden_id_x += 1
-                num = cls._last_hidden_id_x
-            else:
-                cls._last_hidden_id_d += 1
-                num = cls._last_hidden_id_d
+            self.last_hidden_id += 1
+            num = self.last_hidden_id
 
-            hidden_map[link_id] = num
+            self.hidden_id_map[link_id] = num
             neuron = NeuronGene(num)
 
         old_link.is_active = False
@@ -250,11 +235,10 @@ class OffspringGenerator:
         return offspring
 
 
-    @classmethod
-    def _remove_neuron_mutation(cls, offspring: Genome) -> Genome:
+    def _remove_neuron_mutation(self, offspring: Genome) -> Genome:
         """ Mutate the offspring by removing a neuron gene and all links connected to it. """
 
-        if random.random() >= cls._MUTATION_CHANCE['remove_neuron'] or len(offspring.neuron_genes) == 0:
+        if random.random() >= self._MUTATION_CHANCE['remove_neuron'] or len(offspring.neuron_genes) == 0:
             return offspring
 
         neuron = random.choice(offspring.neuron_genes)
@@ -263,60 +247,43 @@ class OffspringGenerator:
         return offspring
 
 
-    @classmethod
-    def _load_id_dict(cls) -> None:
+    def _load_id_dict(self) -> None:
         """ Load the dictionaries for id allocation of newly created neurons. """
 
-        os.makedirs('neuron_id_dicts/', exist_ok = True)
+        folder = 'x_dicts' if self.output_id == OffspringGenerator._OUTPUT_IDS["X"] else 'd_dicts'
+        path = f'neuron_id_dicts/{folder}'
+
+        os.makedirs(path, exist_ok = True)
 
         try:
-            with open('neuron_id_dicts/x_dict.json', 'r') as file:
-                data_x = json.load(file)
+            with open(f'{path}/{self.population_name}.json', 'r') as file:
+                data = json.load(file)
         except:
-            data_x = {}
+            data = {}
 
-        x_map = {}
-        for l_id in data_x:
+        id_map = {}
+        for l_id in data:
             parts = l_id.split(", ")
-            x_map[(int(parts[0]), int(parts[1]))] = data_x[l_id]
+            id_map[(int(parts[0]), int(parts[1]))] = data[l_id]
 
-        cls._HIDDEN_ID_MAP_X = x_map
-        cls._last_hidden_id_x = len(x_map) + cls._output_id_x
-
-        try:
-            with open(f'neuron_id_dicts/d_dict.json', 'r') as file:
-                data_d = json.load(file)
-        except:
-            data_d = {}
-
-        d_map = {}
-        for l_id in data_d:
-            parts = l_id.split(", ")
-            d_map[(int(parts[0]), int(parts[1]))] = data_d[l_id]
-
-        cls._HIDDEN_ID_MAP_D = d_map
-        cls._last_hidden_id_d = len(d_map) + cls._output_id_d
+        self.hidden_id_map = id_map
+        self.last_hidden_id = len(id_map) + self.output_id
 
 
-    @classmethod
-    def _save_id_dict(cls) -> None:
+    def save_id_dict(self) -> None:
         """ Save the id allocation dictionaries. """
 
-        os.makedirs(f'neuron_id_dicts', exist_ok=True)
+        folder = 'x_dicts' if self.output_id == OffspringGenerator._OUTPUT_IDS["X"] else 'd_dicts'
+        path = f'neuron_id_dicts/{folder}'
 
-        data_x = {}
-        for start, end in cls._HIDDEN_ID_MAP_X:
-            data_x[f'{start}, {end}'] = cls._HIDDEN_ID_MAP_X[(start, end)]
+        os.makedirs(path, exist_ok=True)
 
-        with open(f'neuron_id_dicts/x_dict.json', 'w') as file:
-            json.dump(data_x, file)
+        data = {}
+        for start, end in self.hidden_id_map:
+            data[f'{start}, {end}'] = self.hidden_id_map[(start, end)]
 
-        data_d = {}
-        for start, end in cls._HIDDEN_ID_MAP_D:
-            data_d[f'{start}, {end}'] = cls._HIDDEN_ID_MAP_D[(start, end)]
-
-        with open(f'neuron_id_dicts/d_dict.json', 'w') as file:
-            json.dump(data_d, file)
+        with open(f'{path}/{self.population_name}.json', 'w') as file:
+            json.dump(data, file)
 
 
 __all__ = ["OffspringGenerator"]

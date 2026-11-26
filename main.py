@@ -19,20 +19,17 @@ from utils.neural_nets.mrx_nets import XNet3L, XNet5LRes, XNet5L, XNet5LW
 
 from utils.neat import Genome, NeuronGene, LinkGene, FeedForwardNet
 
-from utils.neat.fitness_evaluator import FitnessEvaluator
-from utils.neat.offspring_generator import OffspringGenerator
+from utils.neat.population import Population
 
 
 def main():
-    osg = OffspringGenerator()
-    g1 = Genome('X')
-    g2 = Genome('X')
-    g3 = osg.cross_parents(g1, g2)
-    print(f'G1: {", ".join([f"{link.id_from}--{link.weight:.2f}->{link.id_to}" for link in g1.link_genes])}')
-    print(f'G2: {", ".join([f"{link.id_from}--{link.weight:.2f}->{link.id_to}" for link in g2.link_genes])}')
-    print(f'G3: {", ".join([f"{link.id_from}--{link.weight:.2f}->{link.id_to}" for link in g3.link_genes])}')
-    print(f'G3: {[f"ID: {n.neuron_id}, ACT: {n.activation}, BIAS: {n.bias}" for n in g3.neuron_genes]}')
 
+    pop = Population('pop1', 'X', population_size=10, elites_per_species=2,
+                     eval_num_sims=10, eval_num_workers=1, print_logs=True)
+
+    pop.run_generations(3)
+
+    pop.save_population()
 
 
 if __name__ == '__main__':

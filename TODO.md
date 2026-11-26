@@ -1,5 +1,7 @@
 # TODO
-...
+- It's slow... Gotta fix that 😔
+- Clean up folders that get created for NEAT.
+- Make logs pretty.
 
 ---
 
@@ -9,11 +11,11 @@
 ---
 
 # Latest Changes
-Bug fixes and updated initial mutation rates.
-- Fixed input features 12-16 for Mr. X and feature 13 for Detectives.
-- Genome no longer allows removing a neuron that would leave no links in the Genome.
-- `_link_causes_cycle()` handles neurons with no links coming out of it now.
-- The remove link mutation will not occur if there is only one link left in the Genome.
-- If a neuron is added to a genome via split, that same split can no longer occur in the given Genome.
-- Deactivation of a split link used to occur even when the mutation is not successful, this is now handled.
+NEAT fully implemented.
+- Added `Population` to run the NEAT algorithm.
+- `OffspringGenerator` now works in tandem with the Population.
+- Offspring generator no longer evaluates fitness if the individuals do not have it pre-set.
+- Changes in Genome:
+  - Save and Load have different pathing.
+  - Added variables for tracking the individual ids and what species they belong to.
 - Updated TODO.

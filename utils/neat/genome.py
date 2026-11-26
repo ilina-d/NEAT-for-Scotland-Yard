@@ -10,7 +10,7 @@ class Genome:
     _INPUT_COUNTS = {'X' : 20, 'D' : 16}
 
     def __init__(self, genome_type: str, neuron_genes: list[NeuronGene] = None,
-                 link_genes: list[LinkGene] = None) -> None:
+                 link_genes: list[LinkGene] = None, species_id: int = None, genome_id: int = None) -> None:
         """
         Create a new Genome.
 
@@ -20,7 +20,13 @@ class Genome:
             neuron_genes: The (hidden) Neuron Genes that are part of this Genotype.
                          (If no genes are passed, the Genome is preset to a random fully connected minimal individual)
             link_genes: The Link Genes that are part of this Genotype.
+            species_id: The id number of the species this genome belongs to.
+                        All members of the initial population belong to species 0.
+            genome_id: The id of this Genome (should be unique in a given population).
         """
+
+        self.genome_id = genome_id
+        self.species_id = species_id
 
         self.genome_type = genome_type
         self.num_inputs = Genome._INPUT_COUNTS[genome_type]
@@ -34,10 +40,11 @@ class Genome:
 
         self.fitness = None
 
-        if neuron_genes is None:
+        if neuron_genes is None and link_genes is None:
             self.neuron_genes = []
             self.link_genes = []
             self.initialize_genome()
+            self.species_id = 0
 
         self.nid_dict = dict()
         for n_gene in self.neuron_genes:
@@ -108,16 +115,10 @@ class Genome:
 
 
     @classmethod
-    def load_from_file(cls, file_path) -> 'Genome':
-        """
-        Load a Genome object from a save file at 'saved_genomes/folder_name/file_name.json'.
-        Folder name should be 'mrx_genomes' or 'detective_genomes'.
+    def load_from_file(cls, file_path: str) -> 'Genome':
+        """ Load a Genome object from a save file at 'file_path.json'. """
 
-        Arguments:
-            file_path: The path of the file containing the json data.
-        """
-
-        with open(f'saved_genomes/{file_path}.json', 'r') as file:
+        with open(f'{file_path}.json', 'r') as file:
             data = json.load(file)
 
         neuron_genes = []
@@ -130,21 +131,16 @@ class Genome:
 
         genome = Genome(data['genome_type'], neuron_genes, link_genes)
         genome.fitness = data['fitness']
+        genome.species_id = data['species_id']
+        genome.genome_id = data['genome_id']
 
         return genome
 
 
-    def save_to_file(self, file_name):
-        """
-        Save a Genome as a json file located at 'saved_genomes/folder_name/file_name.json'.
-        Folder name will be 'mrx_genomes' or 'detective_genomes' depending on the genome type.
+    def save_to_file(self, file_name: str, path: str) -> None:
+        """ Save a Genome as a json file located at 'path/file_name.json'. """
 
-        Arguments:
-            file_name: The name of the file that will contain the json data.
-        """
-
-        folder_name = 'mrx_genomes' if self.genome_type == 'X' else 'detective_genomes'
-        os.makedirs(f'saved_genomes/{folder_name}', exist_ok=True)
+        os.makedirs(path, exist_ok=True)
 
         data = dict()
         data['genome_type'] = self.genome_type
@@ -160,8 +156,10 @@ class Genome:
         data['neuron_genes'] = neuron_genes
         data['link_genes'] = link_genes
         data['fitness'] = self.fitness
+        data['species_id'] = self.species_id
+        data['genome_id'] = self.genome_id
 
-        with open(f'saved_genomes/{folder_name}/{file_name}.json', 'w') as file:
+        with open(f'{path}/{file_name}.json', 'w') as file:
             json.dump(data, file)
 
 
