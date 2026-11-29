@@ -2,6 +2,9 @@ import json
 import os
 import random
 import statistics
+
+from sympy.physics.units import percent
+
 from . import Genome
 from .offspring_generator import OffspringGenerator
 from .fitness_evaluator import FitnessEvaluator
@@ -15,9 +18,14 @@ class Population:
     c3 = 3.0
     compatability_thr = 4.0
 
+    len_eq = 110
+    len_mi = len_eq - 4
+    bar = 70
+
     def __init__(self, name: str, genome_type: str, population_size: int = None, elites_per_species: int = 0,
                  mating_pool_perc: float = 0.6, generations_until_repop: int = 20, print_logs: bool = False,
-                 eval_num_workers: int = 8, eval_opp: str = 'random', eval_num_sims: int = 1000) -> None:
+                 eval_num_workers: int = 8, eval_opp: str = 'random', eval_num_sims: int = 1000,
+                 print_gen_progress: bool = False) -> None:
         """
         Load or create a population of individuals.
 
@@ -34,12 +42,13 @@ class Population:
             eval_num_workers: Number of workers to use when evaluating fitness.
             eval_opp: Opponent type when evaluating fitness.
             eval_num_sims: Number of games to play when evaluating fitness.
+            print_gen_progress: Whether to print a progress bar for each generation.
         """
 
         self.genome_type = genome_type
         self.name = name
         start = 'mrx' if genome_type == 'X' else 'detective'
-        self.path = 'saved_genomes/' + start + '_genomes/' + name
+        self.path = 'populations/' + start + '_populations/' + name
 
         self.size = population_size
 
@@ -50,6 +59,7 @@ class Population:
         self.last_species_id = 0
         self.gen_pop_improved = 0
         self.best_pop_mean = -1
+        self.mean_fitness_per_gen = []
 
         self.max_genome_id = -1
 
@@ -57,8 +67,6 @@ class Population:
         self.best_fitness = -1
         self.gen_found = -1
         self.creation_log = {}
-
-        self.offspring_gen = OffspringGenerator(self.name, self.genome_type)
 
         self.elites_per_spec = elites_per_species
         self.gens_until_repop = generations_until_repop
@@ -70,8 +78,11 @@ class Population:
         self.eval_num_workers = eval_num_workers
         self.eval_opp = eval_opp
         self.eval_num_sims = eval_num_sims
+        self.print_gen_progress = print_gen_progress
 
-        if os.path.isdir(self.path):
+        self.offspring_gen = OffspringGenerator(self.path, self.genome_type)
+
+        if os.path.isdir(self.path + '/genomes'):
             self._load_from_path()
         else:
             self._initialize_population()
@@ -80,17 +91,22 @@ class Population:
     def run_generations(self, num_generations: int) -> None:
         """ Run generations on the population. """
 
+        self._log(f"\n\n! Running {num_generations} generations...")
+        self._log(f"| Number of games simulated per evaluation: {self.eval_num_sims}")
+        self._log(f"| Opponent in evaluation sims: {self.eval_opp}")
+
         for _ in range(num_generations):
             self.run_generation()
+
 
     def _load_from_path(self) -> None:
         """ Load a saved population. """
 
-        files = [os.path.splitext(f)[0] for f in os.listdir(self.path) if os.path.isfile(os.path.join(self.path, f))]
+        files = [os.path.splitext(f)[0] for f in os.listdir(self.path + '/genomes') if os.path.isfile(os.path.join(self.path + '/genomes', f))]
         files.remove('best_individual')
 
         for f in files:
-            genome = Genome.load_from_file(f"{self.path}/{f}")
+            genome = Genome.load_from_file(f"{self.path}/genomes/{f}")
             self.genomes[genome.genome_id] = genome
 
             if genome.species_id not in self.species:
@@ -108,7 +124,7 @@ class Population:
 
         self.max_genome_id = max(self.genomes)
 
-        with open(f'population_data/{self.name}.json', 'r') as file:
+        with open(f'{self.path}/data.json', 'r') as file:
             data = json.load(file)
 
         self.creation_log = {}
@@ -118,17 +134,32 @@ class Population:
         self.size = data['size']
         self.best_fitness = data['best_fitness']
         self.gen_found = data['gen_found']
-        self.best_indiv = Genome.load_from_file(f"{self.path}/best_individual")
+        self.best_indiv = Genome.load_from_file(f"{self.path}/genomes/best_individual")
         self.last_species_id = data['last_spec_id']
         self.generation = data['generation']
         self.best_pop_mean = data['best_pop_mean']
         self.gen_pop_improved = data['gen_pop_improved']
+        self.mean_fitness_per_gen = data['mean_fitness_per_gen']
 
 
     def _initialize_population(self) -> None:
         """ Create a new fresh population. """
 
-        self._log(f"GENERATION: 0 =========================")
+        rates = self.offspring_gen.get_mutation_rates()
+
+        self._log(f"Evolutionary Parameters:")
+        self._log(f"C1: {self.c1}, C2: {self.c2}, C3: {self.c3}, Compatability Threshold: {self.compatability_thr}")
+        self._log(f"Number of individuals: {self.size}")
+        self._log(f"Number of elites per species: {self.elites_per_spec}")
+        self._log(f"Mating pool composition: Top {self.mating_pool_perc * 100:.2f}% of individuals per species")
+        self._log(f"Number of generations without improvement until pool is cut to top 2 species: {self.gens_until_repop}")
+        self._log(f"\nMutation Rates:")
+        for mutation, chance in rates:
+            self._log(f"{mutation}: {chance}")
+        self._log(f"\nNumber of games simulated per initial evaluation: {self.eval_num_sims}")
+        self._log(f"Opponent in initial evaluation sims: {self.eval_opp}")
+
+        self._log(f"\nGENERATION: 0 " + ("=" * self.len_eq))
 
         for i in range(1, self.size + 1):
             genome = Genome(self.genome_type, genome_id = i)
@@ -141,8 +172,10 @@ class Population:
         for g_id in self.genomes:
             genome = self.genomes[g_id]
             total_fitness += FitnessEvaluator.evaluate(genome, num_workers=self.eval_num_workers,
-                                                       opponent=self.eval_opp, num_sims=self.eval_num_sims)
-            print(f"Genome evaluated: {g_id}")
+                                                       opponent=self.eval_opp, num_sims=self.eval_num_sims,
+                                                       print_out=False, keep_alive=True)
+            if self.print_gen_progress:
+                self._print_bar(percent_done = g_id / self.size)
 
             if genome.fitness > self.best_fitness:
                 self.best_indiv = genome
@@ -156,6 +189,7 @@ class Population:
         self.max_genome_id = self.size
         self.best_pop_mean = self.mean_fitness[0]
         self.gen_pop_improved = 0
+        self.mean_fitness_per_gen.append(self.mean_fitness[0])
 
         self._log_gen()
 
@@ -163,17 +197,15 @@ class Population:
     def save_population(self) -> None:
         """ Save the population and all of its individuals. """
 
-        os.makedirs(self.path, exist_ok=True)
+        os.makedirs(self.path + '/genomes', exist_ok=True)
 
-        for file in os.listdir(self.path):
-            os.remove(f'{self.path}/{file}')
+        for file in os.listdir(self.path + '/genomes'):
+            os.remove(f'{self.path}/genomes/{file}')
 
         for g_id in self.genomes:
-            Genome.save_to_file(self.genomes[g_id], file_name=str(g_id), path=self.path)
+            Genome.save_to_file(self.genomes[g_id], file_name=str(g_id), path=self.path + '/genomes')
 
-        Genome.save_to_file(self.best_indiv, file_name="best_individual", path=self.path)
-
-        os.makedirs('population_data', exist_ok=True)
+        Genome.save_to_file(self.best_indiv, file_name="best_individual", path=self.path + '/genomes')
 
         data = {
             'best_pop_mean': self.best_pop_mean,
@@ -183,19 +215,33 @@ class Population:
             'size': self.size,
             'creation_log': self.creation_log,
             'last_spec_id': self.last_species_id,
-            'generation': self.generation
+            'generation': self.generation,
+            'mean_fitness_per_gen': self.mean_fitness_per_gen
         }
 
-        with open(f'population_data/{self.name}.json', 'w') as file:
+        with open(f'{self.path}/data.json', 'w') as file:
             json.dump(data, file)
 
-        os.makedirs('population_logs', exist_ok=True)
-        with open(f'population_logs/{self.name}.txt', 'a+') as file:
+        with open(f'{self.path}/logs.txt', 'a+') as file:
             file.write(self.logs)
 
         self.logs = ''
 
         self.offspring_gen.save_id_dict()
+
+
+    def _print_bar(self, percent_done: float) -> None:
+        """ Helper for showing generation progress. """
+
+        print(
+            f'\r\033[K'
+            f'Generation Progress: Creating offspring... '
+            f'{str(round(percent_done * 100, 2)) + "%":<6} '
+            f'[{"=" * int(self.bar * percent_done)}{"-" * int(self.bar - int(self.bar * percent_done))}] '
+            , end=''
+        )
+        if percent_done == 1.0:
+            print()
 
 
     def _log(self, text: str) -> None:
@@ -229,33 +275,33 @@ class Population:
         total_neurons.sort()
         total_links.sort()
 
-        self._log(f"\nGeneration Stats: ----------------")
-        self._log(f"POPULATION SIZE: {self.size}")
+        self._log(f"Generation Stats: " + (self.len_mi * "-"))
+        self._log(f"\nPOPULATION SIZE: {self.size}")
         self._log(f"GENS SINCE POPULATION MEAN IMPROVED: {self.generation - self.gen_pop_improved}")
-        self._log(f"FITNESS | Best: {total_fitness[-1]}, Mean: {statistics.mean(total_fitness)}, Median: {statistics.median(total_fitness)}, Worst: {total_fitness[0]}, Std: {statistics.pstdev(total_fitness)}, "
-                  f"Best ever: {self.best_fitness} - found on generation: {self.gen_found}")
-        self._log(f"HIDDEN NEURON COUNTS | Mean: {statistics.mean(total_neurons)}, Max: {total_neurons[-1]}, Best ever individual: {len(self.best_indiv.neuron_genes)}")
-        self._log(f"LINK COUNTS | Mean: {statistics.mean(total_links)}, Max: {total_links[-1]}, Best ever individual: {len(self.best_indiv.link_genes)}")
+        self._log(f"FITNESS | Best: {total_fitness[-1]:.2f}, Mean: {statistics.mean(total_fitness):.2f}, Median: {statistics.median(total_fitness):.2f}, Worst: {total_fitness[0]:.2f}, Std: {statistics.pstdev(total_fitness):.2f}, "
+                  f"Best ever: {self.best_fitness:.2f} - found on generation: {self.gen_found}")
+        self._log(f"HIDDEN NEURON COUNTS | Mean: {statistics.mean(total_neurons):.2f}, Max: {total_neurons[-1]}, Best ever individual: {len(self.best_indiv.neuron_genes)}")
+        self._log(f"LINK COUNTS | Mean: {statistics.mean(total_links):.2f}, Max: {total_links[-1]}, Best ever individual: {len(self.best_indiv.link_genes)}")
 
-        self._log(f"\nSpecies Stats: -------------------")
+        self._log(f"\nSpecies Stats: " + ((self.len_mi + 3) * "-"))
         for spec_id in self.species:
             sf = sorted(fitness[spec_id])
             sn = sorted(neurons[spec_id])
             sl = sorted(links[spec_id])
 
-            self._log(f"\nSpecies {spec_id}: ~~~~~~~~~~")
-            self._log(f"SIZE: {len(self.species[spec_id])}")
-            self._log(f"GEN CREATED: {self.creation_log[spec_id]}")
-            self._log(f"FITNESS | Best: {sf[-1]}, Mean: {statistics.mean(sf)}, Median: {statistics.median(sf)}, Worst: {sf[0]}, Std: {statistics.pstdev(sf)}")
-            self._log(f"HIDDEN NEURON COUNTS | Mean: {statistics.mean(sn)}, Max: {sn[-1]}")
-            self._log(f"LINK COUNTS | Mean: {statistics.mean(sl)}, Max: {sl[-1]}")
+            self._log(f"\nSpecies {spec_id}:")
+            self._log(f"\tSIZE: {len(self.species[spec_id])}")
+            self._log(f"\tGEN CREATED: {self.creation_log[spec_id]}")
+            self._log(f"\tFITNESS | Best: {sf[-1]:.2f}, Mean: {statistics.mean(sf):.2f}, Median: {statistics.median(sf):.2f}, Worst: {sf[0]:.2f}, Std: {statistics.pstdev(sf):.2f}")
+            self._log(f"\tHIDDEN NEURON COUNTS | Mean: {statistics.mean(sn):.2f}, Max: {sn[-1]}")
+            self._log(f"\tLINK COUNTS | Mean: {statistics.mean(sl):.2f}, Max: {sl[-1]}")
 
 
     def run_generation(self) -> None:
         """ Move from this generation onto the next. """
 
         self.generation += 1
-        self._log(f"\n\nGENERATION: {self.generation} =========================\n")
+        self._log(f"\n\nGENERATION: {self.generation} " + ("=" * (self.len_eq - len(str(self.generation)) + 1)))
 
         mating_spec = [s for s in self.species if len(self.species[s]) >= 2]
 
@@ -279,6 +325,9 @@ class Population:
             carried[spec_id] = min(self.elites_per_spec, n) if n >= 2 else n
 
         offspring_counts = self._allot_offspring(mating_spec, sum(carried.values()))
+
+        total_offspring = sum(offspring_counts.values())
+        i = 0
 
         new_species = {s: [] for s in self.species}
         new_mean_fitness = {s: 0.0 for s in self.species}
@@ -318,9 +367,12 @@ class Population:
                 new_genomes[offspring.genome_id] = offspring
 
                 fitness = FitnessEvaluator.evaluate(offspring, num_workers=self.eval_num_workers,
-                                                    opponent=self.eval_opp, num_sims=self.eval_num_sims)
+                                                    opponent=self.eval_opp, num_sims=self.eval_num_sims,
+                                                    print_out=False, keep_alive=True)
                 new_mean_fitness[offspring_spec] += fitness
-                print(f"Offspring evaluated: {offspring.genome_id}")
+                if self.print_gen_progress:
+                    i += 1
+                    self._print_bar(percent_done = i / total_offspring)
 
                 if fitness > self.best_fitness:
                     self.best_indiv = offspring
@@ -344,6 +396,8 @@ class Population:
         if pop_mean > self.best_pop_mean:
             self.best_pop_mean = pop_mean
             self.gen_pop_improved = self.generation
+
+        self.mean_fitness_per_gen.append(pop_mean)
 
         self._log_gen()
 

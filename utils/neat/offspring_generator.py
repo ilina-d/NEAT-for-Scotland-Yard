@@ -1,3 +1,5 @@
+from torch.nn.functional import selu_
+
 from .link_gene import LinkGene
 from .neuron_gene import NeuronGene
 from .genome import Genome
@@ -25,16 +27,16 @@ class OffspringGenerator:
 
     _OUTPUT_IDS = {"X": 21, "D": 17}
 
-    def __init__(self, population_name: str, genome_type: str) -> None:
+    def __init__(self, population_path: str, genome_type: str) -> None:
         """
         Set up the OffspringGenerator.
 
         Arguments:
-            population_name: The name of the population this Generator will work for.
+            population_path: The path of the population this Generator will work for.
             genome_type: The type of Genomes this generator will cross ('X' or 'D').
         """
 
-        self.population_name = population_name
+        self.population_path= population_path
         self.hidden_id_map = {}
         self.last_hidden_id = 0
         self.output_id = OffspringGenerator._OUTPUT_IDS[genome_type]
@@ -250,13 +252,10 @@ class OffspringGenerator:
     def _load_id_dict(self) -> None:
         """ Load the dictionaries for id allocation of newly created neurons. """
 
-        folder = 'x_dicts' if self.output_id == OffspringGenerator._OUTPUT_IDS["X"] else 'd_dicts'
-        path = f'neuron_id_dicts/{folder}'
-
-        os.makedirs(path, exist_ok = True)
+        os.makedirs(self.population_path, exist_ok = True)
 
         try:
-            with open(f'{path}/{self.population_name}.json', 'r') as file:
+            with open(f'{self.population_path}/nid_dict.json', 'r') as file:
                 data = json.load(file)
         except:
             data = {}
@@ -273,17 +272,24 @@ class OffspringGenerator:
     def save_id_dict(self) -> None:
         """ Save the id allocation dictionaries. """
 
-        folder = 'x_dicts' if self.output_id == OffspringGenerator._OUTPUT_IDS["X"] else 'd_dicts'
-        path = f'neuron_id_dicts/{folder}'
-
-        os.makedirs(path, exist_ok=True)
+        os.makedirs(self.population_path, exist_ok=True)
 
         data = {}
         for start, end in self.hidden_id_map:
             data[f'{start}, {end}'] = self.hidden_id_map[(start, end)]
 
-        with open(f'{path}/{self.population_name}.json', 'w') as file:
+        with open(f'{self.population_path}/nid_dict.json', 'w') as file:
             json.dump(data, file)
+
+
+    def get_mutation_rates(self) -> list[tuple[str, float]]:
+        """ See the chance of every type of mutation occurring. """
+        rates = []
+
+        for key, value in self._MUTATION_CHANCE.items():
+            rates.append((key, value))
+
+        return rates
 
 
 __all__ = ["OffspringGenerator"]

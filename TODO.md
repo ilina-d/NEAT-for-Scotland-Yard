@@ -1,7 +1,5 @@
 # TODO
-- It's slow... Gotta fix that 😔
-- Clean up folders that get created for NEAT.
-- Make logs pretty.
+...
 
 ---
 
@@ -11,11 +9,12 @@
 ---
 
 # Latest Changes
-NEAT fully implemented.
-- Added `Population` to run the NEAT algorithm.
-- `OffspringGenerator` now works in tandem with the Population.
-- Offspring generator no longer evaluates fitness if the individuals do not have it pre-set.
-- Changes in Genome:
-  - Save and Load have different pathing.
-  - Added variables for tracking the individual ids and what species they belong to.
+Cleanup and speed up.
+- All data that is needed for maintaining a population has its own folder now.
+- Cleaned up print logs, and added more info to them.
+- Made running generations faster:
+  - Time between simulations was slow, this is now cut by keeping the worker processes alive until the main process dies.
+  - Added chunking to the simulator.
+- A list of all mean population fitnesses is added to the data file, useful for visualizing results.
+- Added a option to view a progress bar when creating offspring.
 - Updated TODO.

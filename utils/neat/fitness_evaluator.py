@@ -15,7 +15,7 @@ class FitnessEvaluator:
 
     @classmethod
     def evaluate(cls, genome: Genome, opponent: str = 'random', num_sims = 1_000, num_workers = 4,
-                 print_out: bool = False) -> float:
+                 print_out: bool = False, keep_alive = False) -> float:
         """
         Give the Genome a fitness score, calculated by its win rate.
 
@@ -26,6 +26,7 @@ class FitnessEvaluator:
             num_sims: How many games to simulate against the opponent.
             num_workers: How many workers to use when simulating.
             print_out: Whether to print the simulation progress and results.
+            keep_alive: Whether to keep processes alive in the simulator between evaluations.
 
         Returns:
             The win rate of the Genome.
@@ -57,7 +58,8 @@ class FitnessEvaluator:
             num_sims = num_sims,
             measure_performance = False,
             num_workers = num_workers,
-            print_out = print_out
+            print_out = print_out,
+            keep_alive= keep_alive
         )
         sim.start()
 

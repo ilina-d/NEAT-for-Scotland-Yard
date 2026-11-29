@@ -19,7 +19,7 @@ class FeedForwardNet:
 
         Genome Options:
             - A pre-made Genome object.
-            - Path to a json file located at 'saved_genomes/path_name.json'.
+            - Path to a json file containing the Genome data.
             - "X" or "D" to create a randomized fully-connected input output Genome.
 
         Arguments:

@@ -1,3 +1,4 @@
+import atexit
 from multiprocessing import cpu_count, get_context
 import cProfile
 import time
@@ -37,9 +38,12 @@ def _get_game_data(args: dict[str, ...]) -> dict[str, ...]:
 class Simulator:
     """ Game simulator for win-rate comparisons. """
 
+    _shared_pool = None
+    _shared_pool_workers = None
+
     def __init__(self, detective_r: BasePlayer, detective_g: BasePlayer, detective_b: BasePlayer,
                  detective_o: BasePlayer, detective_p: BasePlayer, mr_x: BasePlayer, num_sims: int,
-                 measure_performance: bool = True, num_workers: int = 1, print_out: bool = True) -> None:
+                 measure_performance: bool = True, num_workers: int = 1, keep_alive: bool = False, print_out: bool = True) -> None:
         """
         Create a new Simulator instance.
 
@@ -53,6 +57,10 @@ class Simulator:
             num_sims: Number of games to simulate.
             measure_performance: Whether to measure code performance.
             num_workers: Number of cores to use while running simulations.
+            keep_alive: Whether to keep the worker processes alive after the run, so that
+                subsequent runs (from this or any other Simulator) reuse them instead of
+                paying the process start-up cost again. Call Simulator.shutdown_pool()
+                to release them early; otherwise they are closed at interpreter exit.
             print_out: Whether to print the progress and results from the simulations.
         """
 
@@ -69,10 +77,40 @@ class Simulator:
         self.num_sims = num_sims
         self.measure_performance = measure_performance
         self.num_workers = min(cpu_count(), num_workers)
+        self.keep_alive = keep_alive
         self.print_out = print_out
 
         self.x_wr = None
         self.d_wr = None
+
+
+    @classmethod
+    def shutdown_pool(cls) -> None:
+        """ Terminate the shared worker pool, if one is alive. """
+
+        if cls._shared_pool is not None:
+            cls._shared_pool.terminate()
+            cls._shared_pool.join()
+            cls._shared_pool = None
+            cls._shared_pool_workers = None
+
+
+    def _get_pool(self):
+        """ Helper function for getting a worker pool (shared if keep_alive, otherwise fresh). """
+
+        context = get_context('spawn')
+        if not self.keep_alive:
+            return context.Pool(processes = self.num_workers)
+
+        cls = Simulator
+        if cls._shared_pool is not None and cls._shared_pool_workers != self.num_workers:
+            cls.shutdown_pool()  # worker count changed, rebuild
+
+        if cls._shared_pool is None:
+            cls._shared_pool = context.Pool(processes = self.num_workers)
+            cls._shared_pool_workers = self.num_workers
+
+        return cls._shared_pool
 
 
     def _run_sims(self) -> str:
@@ -90,45 +128,51 @@ class Simulator:
 
         if self.print_out:
             print('[ SIMULATOR ] : Running simulations...', end = '\r')
-        context = get_context('spawn')
-        with context.Pool(processes = self.num_workers) as pool:
-            try:
-                for n, result in enumerate(pool.imap_unordered(_get_game_data, _sim_args), start = 1):
-                    winner = result['winner']
-                    sum_game_times += result['time_taken']
-                    sum_game_turns += result['step_count']
+        pool = self._get_pool()
+        completed = False
+        try:
+            chunk = max(1, self.num_sims // (self.num_workers * 4))
+            for n, result in enumerate(pool.imap_unordered(_get_game_data, _sim_args, chunksize = chunk), start = 1):
+                winner = result['winner']
+                sum_game_times += result['time_taken']
+                sum_game_turns += result['step_count']
 
-                    if winner == 'X':
-                        x_wins += 1
-                    else:
-                        d_wins += 1
+                if winner == 'X':
+                    x_wins += 1
+                else:
+                    d_wins += 1
 
-                    percent_done = (n / self.num_sims) * 100
-                    estimated_tl = (sum_game_times / n) * (self.num_sims - n)
-                    estimated_tl = estimated_tl / self.num_workers
-                    if estimated_tl == 0:
-                        estimated_tl = 'done'
-                    elif estimated_tl > 3600:
-                        estimated_tl = f'~{estimated_tl // 3600} hours'
-                    elif estimated_tl > 60:
-                        estimated_tl = f'~{estimated_tl // 60} minutes'
-                    else:
-                        estimated_tl = f'~{round(estimated_tl)} seconds'
+                percent_done = (n / self.num_sims) * 100
+                estimated_tl = (sum_game_times / n) * (self.num_sims - n)
+                estimated_tl = estimated_tl / self.num_workers
+                if estimated_tl == 0:
+                    estimated_tl = 'done'
+                elif estimated_tl > 3600:
+                    estimated_tl = f'~{estimated_tl // 3600} hours'
+                elif estimated_tl > 60:
+                    estimated_tl = f'~{estimated_tl // 60} minutes'
+                else:
+                    estimated_tl = f'~{round(estimated_tl)} seconds'
 
-                    if self.print_out:
-                        print(
+                if self.print_out:
+                    print(
                         f'\r\033[K'
-                            f'[ SIMULATOR ] : Running simulations... '
-                            f'{str(round(percent_done, 2)) + "%":<6} '
-                            f'<{"=" * int(percent_done)}{"-" * int(100 - int(percent_done))}> '
-                            f'| X({x_wins}) <-> ({d_wins})D '
-                            f'| ETL: {estimated_tl}', end = ''
-                        )
-            except Exception:
-                pool.terminate()
-                raise
-            finally:
-                pool.close()
+                        f'[ SIMULATOR ] : Running simulations... '
+                        f'{str(round(percent_done, 2)) + "%":<6} '
+                        f'<{"=" * int(percent_done)}{"-" * int(100 - int(percent_done))}> '
+                        f'| X({x_wins}) <-> ({d_wins})D '
+                        f'| ETL: {estimated_tl}', end = ''
+                    )
+            completed = True
+        except Exception:
+            pass
+        finally:
+            if self.keep_alive and completed:
+                pass
+            elif self.keep_alive:
+                Simulator.shutdown_pool()
+            else:
+                pool.terminate() if not completed else pool.close()
                 pool.join()
 
         results = (
@@ -155,11 +199,12 @@ class Simulator:
             f'==================================\n'
         )
 
-        self.x_wr = round(x_wins / self.num_sims * 100, 5)
-        self.d_wr = round(d_wins / self.num_sims * 100, 5)
+        self.x_wr = x_wins / self.num_sims * 100
+        self.d_wr = d_wins / self.num_sims * 100
 
         if self.print_out:
             print(results)
+
         return results
 
 
@@ -176,5 +221,7 @@ class Simulator:
 
         return results
 
+
+atexit.register(Simulator.shutdown_pool)
 
 __all__ = ['Simulator']

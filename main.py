@@ -24,10 +24,10 @@ from utils.neat.population import Population
 
 def main():
 
-    pop = Population('pop1', 'X', population_size=10, elites_per_species=2,
-                     eval_num_sims=10, eval_num_workers=1, print_logs=True)
+    pop = Population('pop1', 'X', population_size=1000, elites_per_species=2,
+                     eval_num_sims=500, eval_num_workers=10, print_logs=True, print_gen_progress=True)
 
-    pop.run_generations(3)
+    pop.run_generations(2)
 
     pop.save_population()
 
