@@ -355,6 +355,64 @@ class Graph:
         )
 
 
+    def neighbors(self, station) -> set[int]:
+        """ Get the neighbors of a given station by checking the routes. """
+
+        result = set()
+        for r_dict in self.routes.values():
+            if station in r_dict:
+                result.update(r_dict[station])
+
+        return result
+
+
+    def _get_hop_sets(self, station: int) -> tuple[frozenset[int], frozenset[int], frozenset[int]]:
+        """ Get nodes reachable from the station in 1, 2 and 3 hops using any ticket from routes. """
+
+        table = self.__dict__.get('_hop_table')
+        if table is None:
+            table = self._hop_table = {}
+
+        if station not in table:
+            one = self.neighbors(station)
+
+            two = set(one)
+            for node in one:
+                two.update(self.neighbors(node))
+
+            three = set(two)
+            for node in two:
+                three.update(self.neighbors(node))
+
+            table[station] = (frozenset(one), frozenset(two), frozenset(three))
+
+        return table[station]
+
+
+    def _get_num_potential(self, ticket: str) -> int:
+        """ Number of positions Mr. X could be at after using the ticket (same for all candidate moves with it) from cache. """
+
+        key = (ticket, tuple(self.potential_x_pos))
+        cache = self.__dict__.setdefault('_potential_cache', {})
+
+        if key not in cache:
+            if len(cache) > 64:
+                cache.clear()
+
+            if ticket == "double":
+                cache[key] = len(set(self.potential_x_pos))
+            else:
+                new_potential = set()
+                for node in self.potential_x_pos:
+                    for r_name in ("taxi", "bus", "metro", "ferry") if ticket == "black" else (ticket,):
+                        r_dict = self.routes[r_name]
+                        if node in r_dict:
+                            new_potential.update(r_dict[node])
+                cache[key] = len(new_potential)
+
+        return cache[key]
+
+
     def get_ffn_features_for_x(self, state: State, ticket: str, station: int) -> list[float]:
         """
         Get the input feature vector for a given move that can be made by Mr. X
@@ -388,17 +446,10 @@ class Graph:
         # 6 : How many nodes are reachable in two hops from this node? (0 to max=55 normalized) (rr 7-55)
         # 7 : How many nodes are reachable in three hops from this node? (0 to max=127 normalized) (rr 13-127)
 
-        one_hop = set(self.get_reachable_neighbors_by_ticket(state, 'x', 'black', station, skip_ticket_check = True))
+        one_hop, two_hop, three_hop = self._get_hop_sets(station)
+
         features[5] = (len(one_hop) - 2) / 11
-
-        two_hop = one_hop.copy()
-        for node in one_hop:
-            two_hop.update(self.get_reachable_neighbors_by_ticket(state, 'x', 'black', node, skip_ticket_check = True))
         features[6] = (len(two_hop) - 7) / 48
-
-        three_hop = two_hop.copy()
-        for node in two_hop:
-            three_hop.update(self.get_reachable_neighbors_by_ticket(state, 'x', 'black', node, skip_ticket_check = True))
         features[7] = (len(three_hop) - 13) / 114
 
         # 8 : How many taxi neighbors does this node have? (0 to max=7 normalized) (rr 2-7)
@@ -457,15 +508,7 @@ class Graph:
 
         # 17: How ambiguous am I now / At how many locations can I be? (0 to max=199 normalized)
 
-        if ticket == 'double':
-            new_potential_x_pos = set(self.potential_x_pos)
-        else:
-            new_potential_x_pos = set()
-            for node in self.potential_x_pos:
-                new_potential_x_pos.update(self.get_reachable_neighbors_by_ticket(
-                    state, 'x', ticket=ticket, from_node=node, skip_ticket_check=True
-                ))
-        num_potential = len(new_potential_x_pos)
+        num_potential = self._get_num_potential(ticket)
 
         if state.x_step_count + 1 in state.X_REVEAL_STEPS:
             num_potential = 1
@@ -517,15 +560,7 @@ class Graph:
         # 4 : How many of my neighbors (within two hops) could Mr. X be on? (0 to 1 (num_possible/num_possible_total))
         # 5 : How many of my neighbors (within three hops) could Mr. X be on? (0 to 1 (num_possible/num_possible_total))
 
-        one_hop = set(self.get_reachable_neighbors_by_ticket(state, detective, 'black', station, skip_ticket_check=True))
-
-        two_hop = one_hop.copy()
-        for node in one_hop:
-            two_hop.update(self.get_reachable_neighbors_by_ticket(state, detective, 'black', node, skip_ticket_check=True))
-
-        three_hop = two_hop.copy()
-        for node in two_hop:
-            three_hop.update(self.get_reachable_neighbors_by_ticket(state, detective, 'black', node, skip_ticket_check=True))
+        one_hop, two_hop, three_hop = self._get_hop_sets(station)
 
         x_potential = set(self.potential_x_pos)
         num_possible_total = len(x_potential)

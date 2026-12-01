@@ -2,9 +2,6 @@ import json
 import os
 import random
 import statistics
-
-from sympy.physics.units import percent
-
 from . import Genome
 from .offspring_generator import OffspringGenerator
 from .fitness_evaluator import FitnessEvaluator
