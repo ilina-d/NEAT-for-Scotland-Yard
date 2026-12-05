@@ -1,5 +1,3 @@
-from torch.nn.functional import selu_
-
 from .link_gene import LinkGene
 from .neuron_gene import NeuronGene
 from .genome import Genome

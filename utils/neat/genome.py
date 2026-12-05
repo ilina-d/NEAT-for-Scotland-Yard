@@ -7,7 +7,7 @@ import os
 class Genome:
     """ A genome/chromosome representing the Genotype of the Neural Network. """
 
-    _INPUT_COUNTS = {'X' : 20, 'D' : 16}
+    _INPUT_COUNTS = {'X' : 20, 'D' : 19}
 
     def __init__(self, genome_type: str, neuron_genes: list[NeuronGene] = None,
                  link_genes: list[LinkGene] = None, species_id: int = None, genome_id: int = None) -> None:

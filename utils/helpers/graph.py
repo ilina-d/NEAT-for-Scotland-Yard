@@ -413,6 +413,21 @@ class Graph:
         return cache[key]
 
 
+    def _get_x_next_potential(self) -> frozenset[int]:
+        """ Every station Mr. X could reach with his next move. Cached per potential set. """
+
+        key = tuple(sorted(self.potential_x_pos))
+        cache = self.__dict__.setdefault('_x_next_cache', {})
+        if key not in cache:
+            if len(cache) > 64:
+                cache.clear()
+            nxt = set()
+            for pos in key:
+                nxt |= self.neighbors(pos)
+            cache[key] = frozenset(nxt)
+        return cache[key]
+
+
     def get_ffn_features_for_x(self, state: State, ticket: str, station: int) -> list[float]:
         """
         Get the input feature vector for a given move that can be made by Mr. X
@@ -423,7 +438,7 @@ class Graph:
             station: The station to which Mr. X moves.
 
         Returns:
-            A list of feature values in the range of 0 to 1 with length _.
+            A list of feature values in the range of 0 to 1 with length 20.
             A detailed explanation of all features is available in the function implementation.
         """
 
@@ -534,53 +549,73 @@ class Graph:
 
     def get_ffn_features_for_d(self, state: State, detective: str, ticket: str, station: int) -> list[float]:
         """
-        Get the input feature vector for a given move that can be made by Mr. X
+        Get the input feature vector for a given move that can be made by the Detective
 
         Arguments:
             state: The state of the game before the move was made.
+            detective: The name of the detective whose features these will be.
             ticket: The ticket used to make a move.
             station: The station to which Mr. X moves.
 
         Returns:
-            A list of feature values in the range of 0 to 1 with length _.
+            A list of feature values in the range of 0 to 1 with length 19.
             A detailed explanation of all features is available in the function implementation.
         """
 
-        features = [0.0] * 16
-
-        # 0 : Used taxi to get here. (0 or 1)
-        # 1 : Used bus to get here. (0 or 1)
-        # 2 : Used metro to get here. (0 or 1)
-
-        ticket_map = ('taxi', 'bus', 'metro')
-        ticket_idx = ticket_map.index(ticket)
-        features[ticket_idx] = 1
-
-        # 3 : How many of my neighbors (within one hop) could Mr. X be on? (0 to 1 (num_possible/num_possible_total))
-        # 4 : How many of my neighbors (within two hops) could Mr. X be on? (0 to 1 (num_possible/num_possible_total))
-        # 5 : How many of my neighbors (within three hops) could Mr. X be on? (0 to 1 (num_possible/num_possible_total))
-
-        one_hop, two_hop, three_hop = self._get_hop_sets(station)
+        features = [0.0] * 19
 
         x_potential = set(self.potential_x_pos)
         num_possible_total = len(x_potential)
+        one_hop, two_hop, three_hop = self._get_hop_sets(station)
 
-        features[3] = len(x_potential.intersection(one_hop)) / num_possible_total
-        features[4] = len(x_potential.intersection(two_hop)) / num_possible_total
-        features[5] = len(x_potential.intersection(three_hop)) / num_possible_total
+        # 0 : Could X be on this node? (0 or 1)
 
-        # 6 : Could another Detective get to this node in the next move? (0 or 1)
+        features[0] = 1 if station in x_potential else 0
+
+        # 1 : How many of the potential X spots do I cover alone at this given moment? (0 to 1 normalized)
+
+        covered_by_others = set()
+        for d in ('r', 'g', 'b', 'o', 'p'):
+            if d != detective:
+                covered_by_others.update(self._get_hop_sets(state.positions[d])[0])
+                covered_by_others.add(state.positions[d])
+
+        covered_by_me = (one_hop | {station}) & x_potential
+        features[1] = len(covered_by_me - covered_by_others) / num_possible_total
+
+        # 2 : How many of the future possible positions will I cover by standing at this node? (0 to 1 normalized)
+
+        x_next_potential = self._get_x_next_potential()
+        features[2] = len((one_hop | {station}) & x_next_potential) / len(x_next_potential)
+
+        # 3 : Used taxi to get here. (0 or 1)
+        # 4 : Used bus to get here. (0 or 1)
+        # 5 : Used metro to get here. (0 or 1)
+
+        ticket_map = ('taxi', 'bus', 'metro')
+        ticket_idx = ticket_map.index(ticket)
+        features[ticket_idx + 3] = 1
+
+        # 6 : How many of my neighbors (within one hop) could Mr. X be on? (0 to 1 (num_possible/num_possible_total))
+        # 7 : How many of my neighbors (within two hops) could Mr. X be on? (0 to 1 (num_possible/num_possible_total))
+        # 8 : How many of my neighbors (within three hops) could Mr. X be on? (0 to 1 (num_possible/num_possible_total))
+
+        features[6] = len(x_potential.intersection(one_hop)) / num_possible_total
+        features[7] = len(x_potential.intersection(two_hop)) / num_possible_total
+        features[8] = len(x_potential.intersection(three_hop)) / num_possible_total
+
+        # 9 : Could another Detective get to this node in the next move? (0 or 1)
 
         for d in ('r', 'g', 'b', 'o', 'p'):
             if d == detective:
                 continue
             if state.positions[d] in one_hop:
-                features[6] = 1
+                features[9] = 1
                 break
 
-        # 7 : The number of taxi tickets I have leftover. (0 to 11 normalized)
-        # 8 : The number of bus tickets I have leftover. (0 to 8 normalized)
-        # 9 : The number of metro tickets I have leftover. (0 to 4 normalized)
+        # 10: The number of taxi tickets I have leftover. (0 to 11 normalized)
+        # 11: The number of bus tickets I have leftover. (0 to 8 normalized)
+        # 12: The number of metro tickets I have leftover. (0 to 4 normalized)
 
         num_t = state.tickets[detective]['taxi']
         num_b = state.tickets[detective]['bus']
@@ -593,33 +628,33 @@ class Graph:
         else:
             num_m -= 1
 
-        features[7] = num_t / 11
-        features[8] = num_b / 8
-        features[9] = num_m / 4
+        features[10] = num_t / 11
+        features[11] = num_b / 8
+        features[12] = num_m / 4
 
-        # 10: How many taxi neighbors does this node have? (0 to max=7 normalized) (rr 2-7)
-        # 11: How many bus neighbors does this node have? (0 to max=5 normalized) (rr 0-5)
-        # 12: How many metro neighbors does this node have? (0 to max=4 normalized) (rr 0-4)
+        # 13: How many taxi neighbors does this node have? (0 to max=7 normalized) (rr 2-7)
+        # 14: How many bus neighbors does this node have? (0 to max=5 normalized) (rr 0-5)
+        # 15: How many metro neighbors does this node have? (0 to max=4 normalized) (rr 0-4)
 
-        features[10] = (len(self.routes['taxi'][station]) - 2) / 5
+        features[13] = (len(self.routes['taxi'][station]) - 2) / 5
 
-        features[11] = 0
-        features[12] = 0
+        features[14] = 0
+        features[15] = 0
 
         if station in self.routes['bus']:
-            features[11] = len(self.routes['bus'][station]) / 5
+            features[14] = len(self.routes['bus'][station]) / 5
         if station in self.routes['metro']:
-            features[12] = len(self.routes['metro'][station]) / 4
+            features[15] = len(self.routes['metro'][station]) / 4
 
-        # 13: How ambiguous is Mr. X? / At how many locations can he be? (0 to max=199 normalized)
+        # 16: How ambiguous is Mr. X? / At how many locations can he be? (0 to max=199 normalized)
 
-        features[13] = (len(self.potential_x_pos) - 1) / 198
+        features[16] = (len(self.potential_x_pos) - 1) / 198
 
-        # 14: Round number. (1 to 24 normalized)
-        # 15: Number of rounds until Mr. X's next reveal. (0 to 5 normalized)
+        # 17: Round number. (1 to 24 normalized)
+        # 18: Number of rounds until Mr. X's next reveal. (0 to 5 normalized)
 
-        features[14] = state.x_step_count / 24
-        features[15] = state.get_steps_until_reveal() / 5
+        features[17] = state.x_step_count / 24
+        features[18] = state.get_steps_until_reveal() / 5
 
         return features
 

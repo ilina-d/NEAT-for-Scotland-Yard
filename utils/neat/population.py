@@ -12,15 +12,26 @@ class Population:
 
     c1 = 1.0
     c2 = 1.0
-    c3 = 3.0
-    compatability_thr = 4.0
+    c3 = 0.4
+    compatability_thr = 6.0
+    nudge_thr_pos = 0.3
+    nudge_thr_neg = 0.1
+    thr_min_val = 2.0
+    thr_max_val = 9.0
+
+    target_num_spec = 15
+    singleton_die_out = 5
+
+    dropoff_age = 15
+    stagnation_penalty = 0.01
+    min_offspring_for_elites = 5
 
     len_eq = 110
     len_mi = len_eq - 4
     bar = 70
 
     def __init__(self, name: str, genome_type: str, population_size: int = None, elites_per_species: int = 0,
-                 mating_pool_perc: float = 0.6, generations_until_repop: int = 20, print_logs: bool = False,
+                 mating_pool_perc: float = 0.2, generations_until_repop: int = 20, print_logs: bool = False,
                  eval_num_workers: int = 8, eval_opp: str = 'random', eval_num_sims: int = 1000,
                  print_gen_progress: bool = False) -> None:
         """
@@ -69,6 +80,10 @@ class Population:
         self.gens_until_repop = generations_until_repop
 
         self.mating_pool_perc = mating_pool_perc
+        self.singleton_life_spans = {}
+        self.spec_best_fitness = {}
+        self.spec_last_improved = {}
+        self.games_played = {}
 
         self.logs = ''
         self.print_logs = print_logs
@@ -124,10 +139,7 @@ class Population:
         with open(f'{self.path}/data.json', 'r') as file:
             data = json.load(file)
 
-        self.creation_log = {}
-        for key in data['creation_log']:
-            self.creation_log[int(key)] = data['creation_log'][key]
-
+        self.creation_log = {int(key): val for key, val in data['creation_log'].items()}
         self.size = data['size']
         self.best_fitness = data['best_fitness']
         self.gen_found = data['gen_found']
@@ -137,6 +149,13 @@ class Population:
         self.best_pop_mean = data['best_pop_mean']
         self.gen_pop_improved = data['gen_pop_improved']
         self.mean_fitness_per_gen = data['mean_fitness_per_gen']
+        self.compatability_thr = data.get('current_compatability_thr', Population.compatability_thr)
+        self.singleton_life_spans = {int(s): n for s, n in data['singleton_life_spans'].items()}
+        self.spec_best_fitness = {int(s): v for s, v in data['spec_best_fitness'].items()}
+        self.spec_last_improved = {int(s): v for s, v in data['spec_last_improved'].items()}
+        if not self.spec_best_fitness:
+            self._update_species_stagnation()
+        self.games_played = {int(g): n for g, n in data['games_played'].items()}
 
 
     def _initialize_population(self) -> None:
@@ -178,6 +197,8 @@ class Population:
                 self.best_indiv = genome
                 self.best_fitness = genome.fitness
 
+            self.games_played[g_id] = self.eval_num_sims
+
         self.gen_found = 0
         self.creation_log[0] = 0
 
@@ -187,6 +208,8 @@ class Population:
         self.best_pop_mean = self.mean_fitness[0]
         self.gen_pop_improved = 0
         self.mean_fitness_per_gen.append(self.mean_fitness[0])
+
+        self._update_species_stagnation()
 
         self._log_gen()
 
@@ -213,7 +236,12 @@ class Population:
             'creation_log': self.creation_log,
             'last_spec_id': self.last_species_id,
             'generation': self.generation,
-            'mean_fitness_per_gen': self.mean_fitness_per_gen
+            'mean_fitness_per_gen': self.mean_fitness_per_gen,
+            'current_compatability_thr': self.compatability_thr,
+            'singleton_life_spans': self.singleton_life_spans,
+            'spec_best_fitness': self.spec_best_fitness,
+            'spec_last_improved': self.spec_last_improved,
+            'games_played': self.games_played
         }
 
         with open(f'{self.path}/data.json', 'w') as file:
@@ -281,6 +309,9 @@ class Population:
         self._log(f"LINK COUNTS | Mean: {statistics.mean(total_links):.2f}, Max: {total_links[-1]}, Best ever individual: {len(self.best_indiv.link_genes)}")
 
         self._log(f"\nSpecies Stats: " + ((self.len_mi + 3) * "-"))
+        self._log(f"CURRENT COUNT: {len(self.species)} (target {self.target_num_spec})")
+        self._log(f"COMPATABILITY_THR: {self.compatability_thr:.2f}")
+        self._log(f"SINGLETON COUNT: {sum(len(s) == 1 for s in self.species.values())}")
         for spec_id in self.species:
             sf = sorted(fitness[spec_id])
             sn = sorted(neurons[spec_id])
@@ -300,6 +331,17 @@ class Population:
         self.generation += 1
         self._log(f"\n\nGENERATION: {self.generation} " + ("=" * (self.len_eq - len(str(self.generation)) + 1)))
 
+        singletons = [s for s in self.species if len(self.species[s]) == 1]
+
+        for s in singletons:
+            if self.singleton_life_spans.get(s, 0) >= self.singleton_die_out and len(self.species) > 1:
+                self._log(f"! Species {s} has been a singleton for {self.singleton_die_out} generations, it dies out.")
+                self.genomes.pop(self.species[s][0])
+                self.species.pop(s)
+                self.mean_fitness.pop(s)
+                self.creation_log.pop(s, None)
+                self.singleton_life_spans.pop(s)
+
         mating_spec = [s for s in self.species if len(self.species[s]) >= 2]
 
         if self.generation - self.gen_pop_improved > self.gens_until_repop and len(mating_spec) > 2:
@@ -316,12 +358,14 @@ class Population:
 
         mating_spec = [s for s in self.species if len(self.species[s]) >= 2]
 
-        carried = {}
-        for spec_id in self.species:
-            n = len(self.species[spec_id])
-            carried[spec_id] = min(self.elites_per_spec, n) if n >= 2 else n
-
+        carried = {s : 1 for s in self.species if len(self.species[s]) == 1}
         offspring_counts = self._allot_offspring(mating_spec, sum(carried.values()))
+
+        for spec_id in mating_spec:
+            if offspring_counts[spec_id] >= self.min_offspring_for_elites:
+                num_elites = min(self.elites_per_spec, offspring_counts[spec_id], len(self.species[spec_id]))
+                carried[spec_id] = num_elites
+                offspring_counts[spec_id] -= num_elites
 
         total_offspring = sum(offspring_counts.values())
         i = 0
@@ -334,7 +378,8 @@ class Population:
             s_gens = sorted([self.genomes[g_id] for g_id in self.species[spec_id]],
                              key = lambda x : x.fitness, reverse = True)
 
-            for e in s_gens[:carried[spec_id]]:
+            for e in s_gens[:carried.get(spec_id, 0)]:
+                self._rescore(e)
                 new_species[spec_id].append(e.genome_id)
                 new_genomes[e.genome_id] = e
                 new_mean_fitness[spec_id] += e.fitness
@@ -366,7 +411,10 @@ class Population:
                 fitness = FitnessEvaluator.evaluate(offspring, num_workers=self.eval_num_workers,
                                                     opponent=self.eval_opp, num_sims=self.eval_num_sims,
                                                     print_out=False, keep_alive=True)
+
                 new_mean_fitness[offspring_spec] += fitness
+                self.games_played[offspring.genome_id] = self.eval_num_sims
+
                 if self.print_gen_progress:
                     i += 1
                     self._print_bar(percent_done = i / total_offspring)
@@ -375,6 +423,9 @@ class Population:
                     self.best_indiv = offspring
                     self.best_fitness = fitness
                     self.gen_found = self.generation
+
+        if self.elites_per_spec == 0:
+            self._rescore(self.best_indiv)
 
         for spec_id in [s for s in new_species if not new_species[s]]:
             self._log(f"! Species {spec_id} received no individuals this generation, it dies out.")
@@ -389,12 +440,30 @@ class Population:
         self.genomes = new_genomes
         self.mean_fitness = new_mean_fitness
 
+        for s in self.species:
+            if len(self.species[s]) == 1:
+                self.singleton_life_spans[s] = self.singleton_life_spans.get(s, 0) + 1
+
+        # forget species that died or gained members
+        self.singleton_life_spans = {s: n for s, n in self.singleton_life_spans.items() if s in self.species and len(self.species[s]) == 1}
+
+        self.games_played = {g: n for g, n in self.games_played.items() if g in self.genomes}
+        self._update_species_stagnation()
+
         pop_mean = sum(g.fitness for g in self.genomes.values()) / len(self.genomes)
         if pop_mean > self.best_pop_mean:
             self.best_pop_mean = pop_mean
             self.gen_pop_improved = self.generation
 
         self.mean_fitness_per_gen.append(pop_mean)
+
+        num_spec = len(self.species)
+        if num_spec > self.target_num_spec:
+            self.compatability_thr += self.nudge_thr_pos
+        elif num_spec < self.target_num_spec:
+            self.compatability_thr -= self.nudge_thr_neg
+
+        self.compatability_thr = min(self.thr_max_val, max(self.thr_min_val, self.compatability_thr))
 
         self._log_gen()
 
@@ -403,14 +472,24 @@ class Population:
         """ Split the free spots of the next generation between the given species, proportionally to their mean fitness. """
 
         free = self.size - carried_over_total
-        if free == 0:
+        if free <= 0 or not species_ids:
             return {s: 0 for s in species_ids}
 
-        total_mean = sum(self.mean_fitness[s] for s in species_ids)
+        protected = max(species_ids, key=lambda s: self.spec_best_fitness.get(s, 0))
+
+        fitness = {}
+        for s in species_ids:
+            fitness[s] = self.mean_fitness[s]
+            if s != protected and self.generation - self.spec_last_improved.get(s, self.generation) >= self.dropoff_age:
+                fitness[s] *= self.stagnation_penalty
+                self._log(f"! Species {s} has not improved in {self.dropoff_age}+ generations, "
+                          f"fitness * {self.stagnation_penalty} for offspring allotment.")
+
+        total_mean = sum(fitness.values())
         if total_mean == 0:
             shares = {s: free / len(species_ids) for s in species_ids}
         else:
-            shares = {s: free * self.mean_fitness[s] / total_mean for s in species_ids}
+            shares = {s: free * fitness[s] / total_mean for s in species_ids}
 
         counts = {s: int(shares[s]) for s in species_ids}
         missing = free - sum(counts.values())
@@ -448,7 +527,7 @@ class Population:
     def genomes_are_similar(self, g1: Genome, g2: Genome) -> bool:
         """ Check whether the two individuals are topologically similar. """
 
-        matching, D, E, N = Population.get_matching_disjoint_excess(g1, g2)
+        matching, D, E = Population.get_matching_disjoint_excess(g1, g2)
 
         if matching:
             W = [abs(g1.lid_dict[m_id].weight - g2.lid_dict[m_id].weight) for m_id in matching]
@@ -456,19 +535,20 @@ class Population:
         else:
             W = 0
 
-        distance = (self.c1 * E / N) + (self.c2 * D / N) + (self.c3 * W)
+        distance = (self.c1 * E) + (self.c2 * D) + (self.c3 * W)
 
         return distance < self.compatability_thr
 
 
     @staticmethod
-    def get_matching_disjoint_excess(g1: Genome, g2: Genome) -> (list[tuple[int, int]], int, int, int):
+    def get_matching_disjoint_excess(g1: Genome, g2: Genome) -> (list[tuple[int, int]], int, int):
         """ Get the list of matching and the number of disjoint and excess link genes in the two individuals: """
 
         all_links = set(g1.lid_dict)
         all_links.update(set(g2.lid_dict))
 
-        N = max((len(g1.lid_dict) + len(g1.nid_dict)), (len(g2.lid_dict) + len(g2.nid_dict)))
+        # looking at disjointness as an absolute (ignoring size)
+        # N = max((len(g1.lid_dict) + len(g1.nid_dict)), (len(g2.lid_dict) + len(g2.nid_dict)))
 
         matching = []
         D = 0
@@ -483,7 +563,44 @@ class Population:
             else:
                 E += 1
 
-        return matching, D, E, N
+        # return matching, D, E, N
+        return matching, D, E
+
+
+    def _update_species_stagnation(self) -> None:
+        """ Track each species' best fitness ever and when it last improved. """
+
+        for s in self.species:
+            best = max(self.genomes[g_id].fitness for g_id in self.species[s])
+            if s not in self.spec_best_fitness or best > self.spec_best_fitness[s]:
+                self.spec_best_fitness[s] = best
+                self.spec_last_improved[s] = self.generation
+
+        self.spec_best_fitness = {s: v for s, v in self.spec_best_fitness.items() if s in self.species}
+        self.spec_last_improved = {s: v for s, v in self.spec_last_improved.items() if s in self.species}
+
+
+    def _rescore(self, genome: Genome) -> None:
+        """ Play another round of games with a surviving genome and average them into its fitness. """
+
+        old_fitness = genome.fitness
+        old_games = self.games_played.get(genome.genome_id, self.eval_num_sims)
+
+        new_fitness = FitnessEvaluator.evaluate(genome, num_workers=self.eval_num_workers,
+                                                opponent=self.eval_opp, num_sims=self.eval_num_sims,
+                                                print_out=False, keep_alive=True)
+
+        total_games = old_games + self.eval_num_sims
+        genome.fitness = (old_fitness * old_games + new_fitness * self.eval_num_sims) / total_games
+        self.games_played[genome.genome_id] = total_games
+
+        if genome.genome_id == self.best_indiv.genome_id:
+            self.best_indiv = genome
+            self.best_fitness = genome.fitness
+        elif genome.fitness > self.best_fitness:
+            self.best_indiv = genome
+            self.best_fitness = genome.fitness
+            self.gen_found = self.generation
 
 
 __all__ = ["Population"]
